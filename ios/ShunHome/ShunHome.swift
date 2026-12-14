@@ -27,6 +27,14 @@ final class HomeSession: ObservableObject {
         browser?.load(URLRequest(url: Self.home))
     }
 
+    func showUpdates() {
+        guard let web = browser, web.url?.scheme == "https",
+              web.url?.host == Self.home.host else { return }
+        web.evaluateJavaScript("typeof updatePanel === 'function' ? (updatePanel(), true) : false") { result, error in
+            if error != nil || (result as? Bool) != true { web.reloadFromOrigin() }
+        }
+    }
+
     func lock() {
         pending?.invalidate()
         pending = nil
@@ -96,7 +104,8 @@ struct HomeScreen: View {
                             Button("Quay lại") { session.browser?.goBack() }
                                 .disabled(!session.canGoBack)
                             Button("Trang chính") { session.open() }
-                            Button("Tải lại") { session.browser?.reload() }
+                            Button("Cập nhật ứng dụng") { session.showUpdates() }
+                            Button("Tải lại") { session.browser?.reloadFromOrigin() }
                             Button("Mở trong Safari") { openURL(HomeSession.home) }
                             if useLock {
                                 Button("Khóa ngay") { session.lock() }
@@ -141,6 +150,16 @@ struct HomeBrowser: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.allowsInlineMediaPlayback = true
+        let build = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
+        if build > 0, let host = HomeSession.home.host {
+            let source = """
+            if (location.origin === "https://\(host)") {
+                Object.defineProperty(window, "ShunHomeNative", { value: Object.freeze({ build: \(build) }) });
+            }
+            """
+            config.userContentController.addUserScript(WKUserScript(
+                source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         config.userContentController.add(context.coordinator, name: "shunExport")
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
