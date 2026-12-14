@@ -1,0 +1,14 @@
+node_modules/
+.DS_Store
+ios/output/
+*.xcodeproj/
+*.ipa
+*.p12
+*.mobileprovision
+.env*
+web/public/home-*.png
+web/public/icons.js
+web/public/tesseract*
+web/public/vie.traineddata.gz
+web/public/zxing.js
+web/public/worker.min.js
