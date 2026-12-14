@@ -65,27 +65,6 @@ struct HomeScreen: View {
         ZStack {
             Color(red: 0.93, green: 0.96, blue: 1).ignoresSafeArea()
             VStack(spacing: 0) {
-                HStack {
-                    Button { session.browser?.goBack() } label: { Image(systemName: "chevron.backward") }
-                        .disabled(!session.canGoBack).accessibilityLabel("Quay lại")
-                    Spacer()
-                    Label("Shun Home", systemImage: "house.fill").font(.subheadline.bold())
-                    Spacer()
-                    Menu {
-                        Button("Trang chính") { session.open() }
-                        Button("Tải lại") { session.browser?.reload() }
-                        Button("Mở trong Safari") { openURL(HomeSession.home) }
-                        if useLock {
-                            Button("Khóa ngay") { session.lock() }
-                            Button("Tắt khóa ứng dụng") { useLock = false }
-                        } else {
-                            Button("Bật khóa ứng dụng") { session.verify(enabling: true) }
-                        }
-                    } label: { Image(systemName: "ellipsis.circle").font(.title3) }
-                    .accessibilityLabel("Tùy chọn")
-                }.padding(.horizontal, 18).frame(height: 42)
-                if session.loading { ProgressView().progressViewStyle(.linear) }
-                if !session.lockMessage.isEmpty && !useLock { Text(session.lockMessage).font(.caption) }
                 ZStack {
                     HomeBrowser(session: session)
                     if session.failed {
@@ -97,6 +76,45 @@ struct HomeScreen: View {
                             Button("Mở trong Safari") { openURL(HomeSession.home) }
                         }.padding().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground))
                     }
+                }
+                .overlay(alignment: .top) {
+                    if session.loading {
+                        ProgressView()
+                            .progressViewStyle(.linear)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    VStack(alignment: .trailing, spacing: 8) {
+                        if !session.lockMessage.isEmpty && !useLock {
+                            Text(session.lockMessage)
+                                .font(.caption)
+                                .padding(8)
+                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                        }
+                        Menu {
+                            Button("Quay lại") { session.browser?.goBack() }
+                                .disabled(!session.canGoBack)
+                            Button("Trang chính") { session.open() }
+                            Button("Tải lại") { session.browser?.reload() }
+                            Button("Mở trong Safari") { openURL(HomeSession.home) }
+                            if useLock {
+                                Button("Khóa ngay") { session.lock() }
+                                Button("Tắt khóa ứng dụng") { useLock = false }
+                            } else {
+                                Button("Bật khóa ứng dụng") { session.verify(enabling: true) }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 18, weight: .semibold))
+                                .frame(width: 44, height: 44)
+                                .background(.regularMaterial, in: Circle())
+                                .contentShape(Circle())
+                        }
+                        .accessibilityLabel("Tùy chọn ứng dụng iOS")
+                    }
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 82)
                 }
             }.accessibilityHidden(useLock && !session.unlocked)
             if (useLock && !session.unlocked) || phase != .active {
