@@ -11,7 +11,20 @@ function productFields(i,p){
  return '<div><div class="flex"><div id="photoBox"></div><div class="grow"><div class="flex wrap">'+
  btn('Chụp ảnh',"document.getElementById('snapPhoto').click()",'camera')+btn('Chọn ảnh',"document.getElementById('pickPhoto').click()",'image')+btn('Bỏ ảnh',"setPhoto('','')",'x','link')+
  '</div><small id="photoNote"></small></div></div><input type=file hidden accept="image/*" id=snapPhoto capture=environment onchange="readPhoto(this.files[0]);this.value=null"><input type=file hidden accept="image/*" id=pickPhoto onchange="readPhoto(this.files[0]);this.value=null"></div>'+
- '<div><label>Mã vạch (tùy chọn)<input id=gtin inputmode=numeric maxlength=14 placeholder="EAN hoặc UPC" value="'+esc(p.barcode||'')+'"></label><div class="flex wrap compact">'+btn('Quét mã','scanPanel(true)','scan-barcode')+btn('Tìm theo mã','lookup(true)','search')+btn('Tìm theo tên','lookup(false)','image')+'</div><small>Tra trực tuyến gửi riêng mã hoặc tên tới Open Food Facts. Ảnh có thể chưa có với đồ gia dụng.</small><div id=matches></div></div>'
+ '<div><label>Mã vạch (tùy chọn)<input id=gtin inputmode=numeric onchange="suggestExistingCode()" maxlength=14 placeholder="EAN hoặc UPC" value="'+esc(p.barcode||'')+'"></label><div class="flex wrap compact">'+btn('Quét mã','scanPanel(true)','scan-barcode')+btn('Tìm theo mã','lookup(true)','search')+btn('Tìm theo tên','lookup(false)','image')+'</div><small>Tra trực tuyến gửi riêng mã hoặc tên tới Open Food Facts. Ảnh có thể chưa có với đồ gia dụng.</small><div id=matches></div></div>'
+}
+function suggestExistingCode(){
+ const field=$('#gtin'),box=$('#matches')
+ if(!field||!box)return false
+ const code=field.value.trim(),i=validGTIN(code)?findGTIN(code):-1
+ if(i<0||String(i)===field.dataset.index){
+  if(box.dataset.savedMatch==='1'){box.innerHTML='';delete box.dataset.savedMatch}
+  return false
+ }
+ const p=db.stock[i],history=Number(p.q)===0
+ box.dataset.savedMatch='1';box.dataset.token='local'
+ box.innerHTML='<div class="flex space">'+art(p)+'<div><b>'+esc(p.name)+'</b><small>'+(history?'Đã có trong Lịch sử · Hết tồn kho':'Đã có trong kho · Còn '+p.q+' '+esc(p.unit))+'</small></div></div>'+btn(history?'Dùng lại sản phẩm':'Mở sản phẩm',history?'reviveProduct('+i+')':'edit('+i+')',history?'rotate-ccw':'package','primary')
+ paint();return true
 }
 function showPhoto(){
  $('#photoBox').innerHTML=photo?'<img class="pic" alt="Ảnh sản phẩm" src="'+esc(photo)+'">':icon('image')
@@ -38,6 +51,7 @@ async function readPhoto(file){
 }
 async function lookup(byCode){
  const box=$('#matches'),q=$(byCode?'#gtin':'#pn').value.trim()
+ if(byCode&&suggestExistingCode())return
  if(byCode?!validGTIN(q):q.length<2){box.textContent=byCode?'Kiểm tra lại mã EAN hoặc UPC.':'Nhập tên sản phẩm trước.';return}
  box.textContent='Đang tìm ảnh…'
  const token=String(++photoId);box.dataset.token=token
@@ -69,13 +83,12 @@ function foundCode(s){
  if(!validGTIN(code)){message.textContent='Mã không hợp lệ. Vui lòng kiểm tra số in dưới mã vạch.';return}
  stopScan();$('#cam').hidden=true;$('#manualCode').value=code
  if($('#reader').dataset.link==='1'){
-  if(i>=0&&String(i)!==$('#gtin').dataset.index){message.textContent='Mã này đã gắn với '+db.stock[i].name;return}
-  $('#gtin').value=code;closeScanner();return
+  $('#gtin').value=code;closeScanner();suggestExistingCode();return
  }
  closeScanner()
  if(i<0){edit();$('#gtin').value=code;$('#matches').textContent='Chưa có trong kho. Nhập thông tin hoặc chọn Tìm theo mã.';return}
  const p=db.stock[i]
- modal('Đã có trong kho','<div class="stack"><div class="flex">'+art(p)+'<div><h2>'+esc(p.name)+'</h2><small>'+code+'</small>Còn '+p.q+' '+esc(p.unit)+'</div></div>'+btn('Nhập bill mua thêm','receipt('+i+')','receipt','primary')+btn('Sửa sản phẩm','edit('+i+')','pencil')+'</div>')
+ modal(Number(p.q)===0?'Tìm thấy trong Lịch sử':'Đã có trong kho','<div class="stack"><div class="flex">'+art(p)+'<div><h2>'+esc(p.name)+'</h2><small>'+code+'</small>Còn '+p.q+' '+esc(p.unit)+'</div></div>'+(Number(p.q)===0?btn('Dùng lại sản phẩm','reviveProduct('+i+')','rotate-ccw','primary'):btn('Nhập bill mua thêm','receipt('+i+')','receipt','primary'))+btn('Sửa sản phẩm','edit('+i+')','pencil')+'</div>')
 }
 function decodePixels(gray,w,h,hard){
  const z=ZXing,types=z.BarcodeFormat,hints=new Map([[z.DecodeHintType.POSSIBLE_FORMATS,[types.EAN_13,types.EAN_8,types.UPC_A,types.ITF]]])
