@@ -2,7 +2,7 @@ name: Shun Home iOS
 on:
   workflow_dispatch:
   push:
-    branches: [ios]
+    branches: [ios, ios-fullscreen]
     paths: ['ios/**', '.github/workflows/ios.yml']
 permissions:
   contents: read
@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && 'ios' || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Prepare XcodeGen
         run: |
