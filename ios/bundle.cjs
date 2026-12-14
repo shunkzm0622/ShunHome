@@ -1,0 +1,35 @@
+const fs=require('node:fs'),assert=require('node:assert/strict'),vm=require('node:vm')
+process.chdir(__dirname)
+// Rebuild the same vendored JS and language files as Web, skipping icon generation.
+const assetScript=fs.readFileSync('../web/assets.cjs','utf8')
+const assets=JSON.parse(assetScript.split('const assets=')[1].split('\nfor(')[0].replaceAll("'",'"'))
+for(const [src,target] of Object.entries(assets))fs.copyFileSync('../web/node_modules/'+src,'../web/public/'+target)
+const dir='Offline',read=n=>fs.readFileSync('../web/public/'+n,'utf8'),write=(n,s)=>fs.writeFileSync(dir+'/'+n,s)
+fs.mkdirSync(dir,{recursive:true})
+for(const n of ['icons.js','tesseract.min.js','receipt.js','finance.js','zxing.js','licenses.txt'])write(n,read(n))
+let html=read('home.html').replace(/<link [^>]+>/g,'').replace('src="sync.js"','src="local.js"')
+let app=read('app.js').replaceAll('localStorage','localStore')
+ .replace(/worker=await Tesseract.createWorker.*logger:(.*)\}\)/,'worker=await embeddedOCR($1)')
+ .replace(/\$\{btn\(demo\?'Dùng kho cá nhân'.*?'primary'\)\}/,'')
+ .replace('Nên xuất bản sao trước khi đổi máy hoặc xóa dữ liệu trình duyệt.','Lưu bản sao JSON vào Tệp hoặc chia sẻ qua AirDrop.')
+ .replace('Không thể lưu. Kiểm tra dung lượng trình duyệt.','Không thể lưu. Kiểm tra dung lượng trên iPhone.')
+app=app.replace('load();render();startSync()',`window.addEventListener('load',()=>{try{load();render();startSync()}catch(err){$('main').textContent='Không đọc được kho trên iPhone. Hãy mở khóa máy và chọn Tải lại trong menu.'}},{once:true})`)
+let products=read('products.js').replace(/let res=await fetch\('\/api\/products[^]*?let list=await res.json\(\)/,'let list=await catalog(q)')
+const local=fs.readFileSync('local.js','utf8')
+const worker=read('tesseract-core-lstm.wasm.js')+'\n;self.TesseractCore=TesseractCore;\n'+read('worker.min.js')
+const data=fs.readFileSync('../web/public/vie.traineddata.gz').toString('base64')
+assert(app.includes('worker=await embeddedOCR('))
+assert(!app.includes('localStorage')&&!app.includes('Mở kho mẫu')&&!products.includes('/api/products'))
+assert(!html.includes('src="sync.js"'))
+write('app.js',app);write('products.js',products);write('home.html',html)
+write('local.js',local+'\nconst localOCRSource='+JSON.stringify(worker)+';\nconst localOCRData='+JSON.stringify(data)+';')
+for(const [,name] of html.matchAll(/<script src="([^"]+)"/g))new vm.Script(fs.readFileSync(dir+'/'+name,'utf8'),{filename:name})
+const store=new Map(),ui={}
+const start=()=>{
+ const ctx={window:{addEventListener:(_,fn)=>fn(),prompt:(key,v)=>{if(key.startsWith('shun.read.'))return store.get(key.slice(10))||'';if(key.startsWith('shun.write.')){store.set(key.slice(11),v);return 'ok'}throw Error(key)}},document:{querySelector:q=>ui[q]??={},querySelectorAll:()=>[]},lucide:{createIcons(){}},setTimeout(){},clearTimeout(){},assert}
+ vm.runInNewContext(local+'\n'+read('finance.js')+'\n'+app+'\nassert.equal(demo,false)',ctx)
+ return ctx
+}
+vm.runInNewContext("assert.equal(db.stock.length,0);db.stock.push({name:'Dầu ăn',q:2,min:1,unit:'chai'});dlg.close=()=>{};save()",start())
+vm.runInNewContext('assert.equal(db.stock[0].q,2)',start())
+console.log('PASS local startup, personal data persistence, packaged resources')

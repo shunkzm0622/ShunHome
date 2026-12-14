@@ -1,9 +1,9 @@
-# Shun Home iOS 0.6
+# Shun Home iOS 0.6.1
 
-iOS 16 trở lên. SwiftUI và WKWebView tải trang Shun Home riêng tư. Cần Internet khi mở ứng dụng. Mã Web được cập nhật qua bản triển khai Web. Thay đổi mã Swift cần build và ký lại.
+Khi mở app, kho cá nhân trên iPhone hoạt động không cần tài khoản hay kết nối mạng. Mã giao diện, OCR tiếng Việt, quét mã và quản lý tài chính được đóng gói trong IPA. Tìm ảnh trên Open Food Facts cần mạng. Xuất dữ liệu JSON trước khi gỡ app.
 
-- GitHub Actions chạy khi đẩy thay đổi iOS lên nhánh ios. Mở lần chạy thành công, tải artifact, giải nén và ký ShunHome-unsigned.ipa bằng chứng chỉ và provisioning profile của bạn trước khi cài.
-- Trên Mac có Xcode và XcodeGen, chạy `bash ios/build.sh` từ thư mục gốc hoặc chạy `cd ios && xcodegen generate && open ShunHome.xcodeproj`, chọn Team trong Signing & Capabilities.
-- Đăng nhập bằng tài khoản có quyền xem Web. Bật đồng bộ trên máy đang có dữ liệu trước, chờ xác nhận, rồi chọn kho cá nhân và bật đồng bộ trên iPhone. Không tự gộp hai kho khác nhau.
-- Nếu nhà cung cấp đăng nhập từ chối trình duyệt nhúng, dùng mục Mở trong Safari. Phiên Safari tách biệt với phiên trong app.
-- Khóa ứng dụng là tùy chọn trong menu trên cùng. Face ID, Touch ID hoặc mã khóa máy được dùng để mở lại khi chuyển về từ nền. Khóa này chỉ áp dụng trong ứng dụng iOS.
+Kho Web là tùy chọn trong menu •••, dùng tài khoản đã có quyền. Kho Web và kho trên iPhone độc lập. Không tự động chuyển hay gộp hai kho. Dữ liệu đã nhập ở phiên bản 0.6.0 vẫn thuộc phiên bản Web. Để xem lại bản cũ, giữ nguyên ứng dụng khi ký cập nhật và chọn Kho Web. Có thể mở Safari để đăng nhập vào kho đồng bộ.
+
+GitHub Actions tạo IPA chưa ký khi đẩy mã iOS lên nhánh ios. Ký bằng chứng chỉ và provisioning profile của bạn trước khi cài. Cần iOS 16 trở lên. Khóa bằng Face ID, Touch ID hoặc mã khóa máy là tùy chọn.
+
+Trên macOS có Xcode, Node.js 22+ và XcodeGen, chạy bash ios/build.sh từ gốc kho. Mỗi thay đổi của giao diện cục bộ cần bản build mới.

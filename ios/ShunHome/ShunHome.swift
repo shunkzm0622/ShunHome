@@ -13,6 +13,7 @@ struct ShunHomeApp: App {
 @MainActor
 final class HomeSession: ObservableObject {
     static let home = URL(string: "https://shun-home-tai-0622.wisefjord32.chatgpt.site/home.html")!
+    static let local = Bundle.main.url(forResource: "home", withExtension: "html", subdirectory: "Offline")!
     @Published var failed = false
     @Published var loading = true
     @Published var unlocked = false
@@ -22,6 +23,12 @@ final class HomeSession: ObservableObject {
     private var pending: LAContext?
 
     func open() {
+        failed = false
+        loading = true
+        browser?.loadFileURL(Self.local, allowingReadAccessTo: Self.local.deletingLastPathComponent())
+    }
+
+    func openCloud() {
         failed = false
         loading = true
         browser?.load(URLRequest(url: Self.home))
@@ -72,7 +79,8 @@ struct HomeScreen: View {
                     Label("Shun Home", systemImage: "house.fill").font(.subheadline.bold())
                     Spacer()
                     Menu {
-                        Button("Trang chính") { session.open() }
+                        Button("Kho trên iPhone") { session.open() }
+                        Button("Kho Web · cần đăng nhập") { session.openCloud() }
                         Button("Tải lại") { session.browser?.reload() }
                         Button("Mở trong Safari") { openURL(HomeSession.home) }
                         if useLock {
@@ -92,7 +100,7 @@ struct HomeScreen: View {
                         VStack(spacing: 18) {
                             Image(systemName: "wifi.exclamationmark").font(.largeTitle)
                             Text("Chưa mở được Shun Home").font(.headline)
-                            Text("Kiểm tra kết nối hoặc đăng nhập bằng Safari.").multilineTextAlignment(.center)
+                            Text("Mở lại kho trên iPhone hoặc kiểm tra mạng nếu đang dùng kho Web.").multilineTextAlignment(.center)
                             Button("Thử lại") { session.open() }.buttonStyle(.borderedProminent)
                             Button("Mở trong Safari") { openURL(HomeSession.home) }
                         }.padding().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground))
@@ -129,7 +137,7 @@ struct HomeBrowser: UIViewRepresentable {
         web.uiDelegate = context.coordinator
         web.allowsBackForwardNavigationGestures = true
         session.browser = web
-        web.load(URLRequest(url: HomeSession.home))
+        web.loadFileURL(HomeSession.local, allowingReadAccessTo: HomeSession.local.deletingLastPathComponent())
         return web
     }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
@@ -182,7 +190,39 @@ struct HomeBrowser: UIViewRepresentable {
             alert.addAction(UIAlertAction(title: "Đồng ý", style: .default) { _ in completionHandler(true) })
             host.present(alert, animated: true)
         }
+        private func isLocal(_ web: WKWebView, _ frame: WKFrameInfo) -> Bool {
+            guard frame.isMainFrame, let url = web.url ?? frame.request.url, url.isFileURL else { return false }
+            return url.standardizedFileURL.path == HomeSession.local.standardizedFileURL.path
+        }
+
+        // A synchronous response lets the UI report a failed write before confirming a bill.
+        private func store(_ command: String, _ value: String?) -> String? {
+            let pieces = command.split(separator: ".")
+            guard pieces.count == 3, pieces[0] == "shun",
+                  ["smart", "shun-real1"].contains(String(pieces[2])) else { return nil }
+            do {
+                let folder = try FileManager.default.url(for: .applicationSupportDirectory,
+                    in: .userDomainMask, appropriateFor: nil, create: true)
+                let file = folder.appendingPathComponent(String(pieces[2]) + ".json")
+                if pieces[1] == "read" {
+                    if !FileManager.default.fileExists(atPath: file.path) { return "" }
+                    return try String(contentsOf: file, encoding: .utf8)
+                }
+                guard pieces[1] == "write", let data = value?.data(using: .utf8) else { return nil }
+                if pieces[2] == "shun-real1" {
+                    guard let db = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          db["stock"] is [Any], db["logs"] is [Any] else { return nil }
+                }
+                try data.write(to: file, options: [.atomic, .completeFileProtection])
+                return "ok"
+            } catch { return nil }
+        }
+
         func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+            if prompt.hasPrefix("shun.") {
+                completionHandler(isLocal(webView, frame) ? store(prompt, defaultText) : nil)
+                return
+            }
             guard let host = presenter(webView) else { completionHandler(nil); return }
             let alert = UIAlertController(title: frame.securityOrigin.host, message: prompt, preferredStyle: .alert)
             alert.addTextField { $0.text = defaultText }
@@ -192,11 +232,11 @@ struct HomeBrowser: UIViewRepresentable {
         }
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.name == "shunExport", message.frameInfo.isMainFrame,
-                  message.frameInfo.securityOrigin.host == HomeSession.home.host,
-                  message.frameInfo.securityOrigin.protocol == "https",
-                  let text = message.body as? String, let web = session.browser,
+                  let web = session.browser,
+                  isLocal(web, message.frameInfo) || (message.frameInfo.securityOrigin.host == HomeSession.home.host && message.frameInfo.securityOrigin.protocol == "https"),
+                  let text = message.body as? String,
                   let host = presenter(web), let data = text.data(using: .utf8),
-                  data.count < 6000000 else { return }
+                  data.count > 0 else { return }
             let file = FileManager.default.temporaryDirectory.appendingPathComponent("ShunHome-\(UUID().uuidString).json")
             do {
                 try data.write(to: file, options: [.atomic, .completeFileProtection])
