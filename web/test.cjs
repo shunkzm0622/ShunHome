@@ -40,7 +40,7 @@ load();assert.equal(db.stock[0].q,0);assert.equal(db.stock[0].photo,'https://exa
 adjust(0,1);assert.doesNotMatch(products(),/Dầu ăn/)
 setStockHistory(false);assert.match(products(),/Dầu ăn/);assert.equal(db.stock.length,1)
 adjust(0,-1)
-receipt(0);draft[0].cost=50000;$('#day').value=today();$('#shop').value='Mua lại';confirmBill()
+receipt(0);$('#expected').value=0;$('#discount').value=0;draft[0].cost=50000;$('#day').value=today();$('#shop').value='Mua lại';confirmBill()
 assert.equal(db.stock.length,1);assert.equal(db.stock[0].q,1);assert.equal(db.stock[0].barcode,'4006381333931');assert.equal(db.stock[0].photo,'https://example.test/oil.jpg')
 `,ctx)
 console.log("PASS")
