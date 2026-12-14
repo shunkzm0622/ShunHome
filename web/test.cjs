@@ -30,5 +30,17 @@ for(let count=2;count<=9;count++){
 switchMode();assert.equal(db.stock.length,0);receipt();$('#raw').value='Dầu ăn 2 x 32.000 64.000\\nTổng 64.000';parseText();assert.equal(draft.length,1);assert.equal(draft[0].q,2);assert.equal(draft[0].cost,64000)
 $('#expected').value=100;totals();assert.ok($('#submitBill').disabled)
 for(let i=1;i<8;i++){let r=calc([{cost:100003,share:true}],Array(i).fill('x'));assert.equal(r.personal+r.due,100003)}
+// Stock history preserves the original product, barcode and photo.
+db.stock=[{name:'Dầu ăn',q:1,unit:'chai',cat:'Nhà bếp',min:1,barcode:'4006381333931',photo:'https://example.test/oil.jpg'}]
+go(1);assert.match(products(),/Dầu ăn/)
+adjust(0,-1);assert.equal(db.stock.length,1);assert.doesNotMatch(products(),/Dầu ăn/)
+setStockHistory(true);assert.match(products(),/Dầu ăn/);assert.match(products(),/Dùng lại/)
+assert.equal(db.stock[0].barcode,'4006381333931')
+load();assert.equal(db.stock[0].q,0);assert.equal(db.stock[0].photo,'https://example.test/oil.jpg')
+adjust(0,1);assert.doesNotMatch(products(),/Dầu ăn/)
+setStockHistory(false);assert.match(products(),/Dầu ăn/);assert.equal(db.stock.length,1)
+adjust(0,-1)
+receipt(0);draft[0].cost=50000;$('#day').value=today();$('#shop').value='Mua lại';confirmBill()
+assert.equal(db.stock.length,1);assert.equal(db.stock[0].q,1);assert.equal(db.stock[0].barcode,'4006381333931');assert.equal(db.stock[0].photo,'https://example.test/oil.jpg')
 `,ctx)
 console.log("PASS")
