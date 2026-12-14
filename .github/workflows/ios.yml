@@ -1,0 +1,31 @@
+name: Shun Home iOS
+on:
+  workflow_dispatch:
+  push:
+    branches: [ios]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare XcodeGen
+        run: |
+          xcodebuild -version
+          command -v xcodegen || brew install xcodegen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+      - name: Build and verify IPA
+        run: bash ios/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ShunHome-iOS-${{ github.run_number }}
+          path: |
+            ios/output/ShunHome-unsigned.ipa
+            ios/output/SHA256.txt
+          if-no-files-found: error
