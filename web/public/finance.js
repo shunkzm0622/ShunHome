@@ -29,6 +29,8 @@ function stats(month){
   const own=l.personal??l.value
   spent+=own
   if(!l.items?.length){add(l.category||'Khác',own);continue}
+  if(l.household?.state==='pending'){for(const p of l.items)add(p.cat||'Khác',p.cost);continue}
+  if(l.household?.state==='closed'){let j=0;for(const p of l.items){const line=p.share?l.household.lines[j++]:null;add(p.cat||'Khác',line?sum(line.allocations.filter(a=>l.household.ownNames.includes(a.name)).map(a=>a.amount)):p.cost)}continue}
   // Match the payer's remainder on each shared item to the family split.
   let parts=itemShares({...l,debts:l.debts||[]},-1),j=0
   for(const p of l.items)add(p.cat||'Khác',p.share?parts[j++].portion:p.cost)
@@ -64,20 +66,26 @@ function postTransfer(){
  const date=$('#moveDay').value
  db.logs.unshift({kind:'Chuyển',name:'Chuyển ví',wallet,to,value,date});financeMonth=date.slice(0,7);save('Đã ghi nhận chuyển ví')
 }
-function transaction(){
+function transaction(deferred=false){
  modal('Thêm thu chi',`<form class=stack onsubmit="event.preventDefault();post()">
- <div class=pair><label>Loại<select id=kind onchange="document.getElementById('spendCat').hidden=this.value==='Thu'"><option>Chi</option><option>Thu</option></select></label>${walletField('txWallet','Ví')}</div>
+ <div class=pair><label>Loại<select id=kind onchange="document.getElementById('spendCat').hidden=this.value==='Thu';document.getElementById('txHousehold').hidden=this.value==='Thu'"><option>Chi</option><option>Thu</option></select></label>${walletField('txWallet','Ví')}</div>
  <label>Nội dung<input id=desc required maxlength=100></label>
  <div class=pair><label>Số tiền (đ)${number('value','',1)}</label><label>Ngày<input type=date max="${today()}" required value="${today()}" id=txDay></label></div>
  <label id=spendCat>Danh mục chi<select id=txCat>${options(spendingCategories(),'Khác')}</select></label>
- <button class=primary>Ghi nhận</button></form>`)
+ ${householdFields("tx")}<button class=primary>Ghi nhận</button></form>`)
+ if(deferred){$('#txDeferred').checked=true;$('#txPeople').hidden=false}
 }
 function spendingCategories(){
  return [...new Set(['Ăn uống','Đi lại','Điện nước','Nhà ở','Giải trí','Sức khỏe',...db.cats,...db.logs.map(l=>l.category).filter(Boolean),'Khác'])]
 }
 function post(){
  let kind=$('#kind').value,date=$('#txDay').value
- db.logs.unshift({name:$('#desc').value.trim(),kind,date,wallet:+$('#txWallet').value,category:kind==='Chi'?$('#txCat').value:'',value:+$('#value').value})
+ const log={name:$('#desc').value.trim(),kind,date,wallet:+$('#txWallet').value,category:kind==='Chi'?$('#txCat').value:'',value:+$('#value').value}
+ if(kind==='Chi'&&$('#txDeferred')?.checked){
+  try{markHousehold(log,[{name:log.name,cost:log.value,share:true}],chosenHousehold('tx'))}catch(e){return alert(e.message)}
+  financeTab='household';householdMonth='all'
+ }
+ db.logs.unshift(log)
  financeMonth=date.slice(0,7);walletChoice='';save()
 }
 function showBudget(){
@@ -140,7 +148,7 @@ function financeHistory(){
 function financePage(family){
  financeMonth||=today().slice(0,7)
  if(!wallets()[walletChoice])walletChoice=''
- return `<div class="layout finances"><div class=stack>${walletPanel()}${family}${financeHistory()}</div><div class=stack>${reportPanel()}</div></div>`
+ return `<div class="pair space">${btn("Tổng quan","financeTab=\'overview\';render()", "",financeTab==="overview"?"primary":"")}${btn("Nhà chung","financeTab=\'household\';render()", "",financeTab==="household"?"primary":"")}</div>`+(financeTab==="household"?householdPanel():`<div class="layout finances"><div class=stack>${walletPanel()}${family}${financeHistory()}</div><div class=stack>${reportPanel()}</div></div>`)
 }
 
 function budgetPreview(){
@@ -152,4 +160,61 @@ function budgetPreview(){
  ${b.total?budgetMeter(spent,b.total):''}
  ${exceeded.map(([c,v])=>`<small class=excess>${esc(c)} · Vượt ${displayCash(cats.get(c)-v)}</small>`).join('')}
  </section>`
+}
+
+/* Month-end household expenses. The original payment stays in the wallet ledger;
+   only receivables are deferred. No second expense or stock movement at closing. */
+let financeTab='overview', householdMonth='all'
+function householdMembers(){return db.members.filter((n,i,a)=>a.indexOf(n)===i)}
+function householdFields(prefix){
+ const names=householdMembers()
+ return `<div id="${prefix}Household"><label class="flex"><input type=checkbox id="${prefix}Deferred" onchange="document.getElementById('${prefix}People').hidden=!this.checked"> Chia vào cuối tháng (Nhà chung)</label><div id="${prefix}People" hidden><small>Chi cho thành viên nào?</small><div class="flex wrap">${names.map((n,i)=>`<label><input type=checkbox data-household-person="${prefix}" value="${i}" checked ${i===0?'disabled':''}> ${esc(n)}</label>`).join('')}</div><small>Đã chi tiền nhưng chưa ghi công nợ phải thu.</small></div></div>`
+}
+function chosenHousehold(prefix){return Array.from(document.querySelectorAll('[data-household-person="'+prefix+'"]:checked'),e=>householdMembers()[Number(e.value)]).filter(Boolean)}
+function householdPlan(items,names){
+ names=[...new Set(names)]
+ if(names.length<2)throw Error('Chọn ít nhất hai thành viên.')
+ const payer=names[0],own=new Set([payer])
+ if(['Tôi','Tài','Hoài'].includes(payer))for(const n of names)if(['Tôi','Tài','Hoài'].includes(n))own.add(n)
+ const totals=new Map(),lines=[]
+ for(const p of items){
+  if(!p.share)continue
+  if(!Number.isSafeInteger(p.cost)||p.cost<0)throw Error('Số tiền không hợp lệ.')
+  const base=Math.floor(p.cost/names.length),rem=p.cost%names.length
+  const allocations=names.map((name,i)=>({name,amount:base+Number(i<rem)}))
+  for(const a of allocations)totals.set(a.name,(totals.get(a.name)||0)+a.amount)
+  lines.push({name:p.name,cost:p.cost,allocations})
+ }
+ const debts=names.filter(n=>!own.has(n)).map(name=>({name,amount:totals.get(name)||0,left:totals.get(name)||0})).filter(d=>d.amount>0)
+ return {names,ownNames:[...own],lines,debts,due:debts.reduce((n,d)=>n+d.amount,0)}
+}
+function markHousehold(log,items,names){
+ const plan=householdPlan(items,names)
+ if(!plan.lines.length||!plan.lines.some(x=>x.cost>0))throw Error('Chọn khoản chi cần chia.')
+ log.household={state:'pending',month:log.date.slice(0,7),...plan}
+ log.debts=[];log.due=0;log.personal=log.value
+ return log
+}
+function householdRecords(month=householdMonth){return db.logs.map((l,i)=>({l,i})).filter(({l})=>l.kind==='Chi'&&l.household?.state==='pending'&&(month==='all'||l.household.month===month))}
+function householdDetail(i){
+ const l=db.logs[i],h=l?.household;if(!h)return
+ modal(esc(l.name),`<small>${shortDate(l.date)} · ${h.state==='pending'?'Chờ chia cuối tháng':'Đã chốt tháng'}</small><div class="row space"><b>Tổng đã chi</b><b>${displayCash(l.value)}</b></div>${h.lines.map(p=>`<section class="space"><div class=row><b>${esc(p.name)}</b><b>${displayCash(p.cost)}</b></div>${p.allocations.map(a=>`<div class="row compact"><span>${esc(a.name)}</span><b>${displayCash(a.amount)}</b></div>`).join('')}</section>`).join('')}<div class="row subtotal"><b>${h.state==='pending'?'Dự kiến phải thu':'Phải thu khi chốt'}</b><b>${displayCash(h.due)}</b></div>`)
+}
+function closeHouseholdMonth(month){
+ if(!/^\d{4}-\d{2}$/.test(month))return
+ const rows=householdRecords(month)
+ if(!rows.length)return
+ if(!confirm('Chốt '+rows.length+' khoản Nhà chung tháng '+month.split('-').reverse().join('/')+'? Công nợ sẽ được chuyển sang chia bill gia đình; không trừ ví lần nữa.'))return
+ for(const {l} of rows){
+  const h=l.household
+  l.debts=h.debts.map(d=>({...d}));l.due=h.due;l.personal=l.value-h.due
+  h.state='closed';h.closedAt=new Date().toISOString()
+ }
+ period='all';financeTab='overview';save('Đã chốt Nhà chung và chuyển công nợ')
+}
+function householdPanel(){
+ const all=householdRecords('all'),months=[...new Set(all.map(({l})=>l.household.month))].sort().reverse(),rows=householdRecords()
+ return `<div class="stack"><section class=hero><div class=row><div><h2>Nhà chung</h2><small>${rows.length} khoản chờ chia cuối tháng</small></div>${btn('Thêm khoản chi','transaction(true)','plus','primary')}</div><div class="row space"><label>Thời gian<select onchange="householdMonth=this.value;render()"><option value="all">Tất cả thời gian</option>${months.map(m=>`<option value="${m}" ${m===householdMonth?'selected':''}>${m.split('-').reverse().join('/')}</option>`).join('')}</select></label><div><small>Tổng chi chung</small><div class=big>${displayCash(sum(rows.map(({l})=>sum(l.household.lines.map(p=>p.cost)))))}</div></div></div></section>
+ <section><div class=row><b>Mục chi</b><b>Thành tiền</b></div>${rows.map(({l,i})=>`<button class="person" onclick="householdDetail(${i})"><span class=grow><b>${esc(l.name)}</b><small>${shortDate(l.date)} · ${esc(l.category||'Hóa đơn')}</small><small class=green>${l.household.names.map(n=>'✓ '+esc(n)).join('　')}</small></span><b>${displayCash(sum(l.household.lines.map(p=>p.cost)))}</b>${icon('chevron-right')}</button>`).join('')||'<p>Chưa có khoản chi chờ chia.</p>'}</section>
+ ${months.filter(m=>householdMonth==='all'||m===householdMonth).map(m=>`<section class=stack><div class=row><b>Tháng ${m.split('-').reverse().join('/')}</b><b>${displayCash(sum(householdRecords(m).map(({l})=>l.household.due)))}</b></div><small>Dự kiến cần thu khi chốt. Các bill cũ chưa thu vẫn giữ nguyên.</small>${btn('Chốt chia bill tháng '+m.split('-').reverse().join('/'),"closeHouseholdMonth('"+m+"')",'check','primary')}</section>`).join('')}</div>`
 }
