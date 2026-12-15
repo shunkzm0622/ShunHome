@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS snapshots (id TEXT PRIMARY KEY NOT NULL, rev INTEGER NOT NULL CHECK(rev>0), data TEXT, object_key TEXT, CHECK((data IS NOT NULL AND object_key IS NULL) OR (data IS NULL AND object_key IS NOT NULL)));
