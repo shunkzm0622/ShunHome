@@ -157,7 +157,7 @@ struct HomeBrowser: UIViewRepresentable {
         if build > 0, let host = HomeSession.home.host {
             let source = """
             if (location.origin === "https://\(host)") {
-                Object.defineProperty(window, "ShunHomeNative", { value: Object.freeze({ build: \(build), receiptPicker: true }) });
+                Object.defineProperty(window, "ShunHomeNative", { value: Object.freeze({ build: \(build), receiptPicker: true, bankPicker: true }) });
             }
             """
             config.userContentController.addUserScript(WKUserScript(
@@ -165,6 +165,7 @@ struct HomeBrowser: UIViewRepresentable {
         }
         config.userContentController.add(context.coordinator, name: "shunExport")
         config.userContentController.add(context.coordinator, name: "shunReceiptPhoto")
+        config.userContentController.add(context.coordinator, name: "shunBankPhotos")
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
         web.uiDelegate = context.coordinator
@@ -177,12 +178,16 @@ struct HomeBrowser: UIViewRepresentable {
     static func dismantleUIView(_ web: WKWebView, coordinator: Delegate) {
         web.configuration.userContentController.removeScriptMessageHandler(forName: "shunExport")
         web.configuration.userContentController.removeScriptMessageHandler(forName: "shunReceiptPhoto")
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "shunBankPhotos")
         web.stopLoading()
     }
 
     @MainActor final class Delegate: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, PHPickerViewControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
         let session: HomeSession
         private var pendingReceiptPick: (id: String, mode: String)?
+        private var pendingBankPick: String?
+        private var bankAssetTokens: [String: String] = [:]
+        private var bankDeleting = false
         init(_ session: HomeSession) { self.session = session }
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
             session.loading = true
@@ -279,7 +284,7 @@ struct HomeBrowser: UIViewRepresentable {
                   let body = message.body as? [String: String],
                   let id = body["id"], !id.isEmpty, id.count <= 80,
                   let mode = body["mode"], ["camera", "photo"].contains(mode),
-                  pendingReceiptPick == nil,
+                  pendingReceiptPick == nil, pendingBankPick == nil,
                   let web = session.browser, web.url?.host == HomeSession.home.host,
                   web.url?.scheme == "https" else { return }
             pendingReceiptPick = (id, mode)
@@ -315,6 +320,7 @@ struct HomeBrowser: UIViewRepresentable {
 
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
             picker.dismiss(animated: true)
+            if let id = pendingBankPick { loadBankPhotos(id: id, results: results); return }
             guard let request = pendingReceiptPick, request.mode == "photo" else { return }
             guard let provider = results.first?.itemProvider else {
                 sendReceiptPhoto(id: request.id, mode: request.mode, error: "cancelled")
@@ -347,7 +353,123 @@ struct HomeBrowser: UIViewRepresentable {
             }
         }
 
+        private func trustedBankPage() -> WKWebView? {
+            guard let web = session.browser, web.url?.scheme == "https",
+                  web.url?.host == HomeSession.home.host else { return nil }
+            return web
+        }
+        private func sendBank(_ payload: [String: Any], callback: String = "shunReceiveBankPhoto") {
+            guard let web = trustedBankPage(),
+                  let data = try? JSONSerialization.data(withJSONObject: payload),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            web.evaluateJavaScript("window." + callback + "?.(" + json + ")")
+        }
+        private func bankJPEG(_ image: UIImage) -> Data? {
+            guard image.size.width > 0, image.size.height > 0 else { return nil }
+            let w = image.size.width * image.scale, h = image.size.height * image.scale
+            let scale = min(1, 2400 / max(w, h))
+            let size = CGSize(width: max(1, w * scale), height: max(1, h * scale))
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1; format.opaque = true
+            let rendered = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                context.cgContext.setFillColor(UIColor.white.cgColor)
+                context.cgContext.fill(CGRect(origin: .zero, size: size))
+                image.draw(in: CGRect(origin: .zero, size: size))
+            }
+            for q in [CGFloat(0.92), 0.8, 0.64, 0.5] {
+                if let data = rendered.jpegData(compressionQuality: q), data.count <= 1_800_000 { return data }
+            }
+            return nil
+        }
+        private func loadBankPhotos(id: String, results: [PHPickerResult]) {
+            Task { @MainActor in
+                var failed = 0
+                for result in results.prefix(20) {
+                    guard pendingBankPick == id, trustedBankPage() != nil else { break }
+                    let provider = result.itemProvider
+                    guard provider.canLoadObject(ofClass: UIImage.self) else { failed += 1; continue }
+                    let image: UIImage? = await withCheckedContinuation { continuation in
+                        provider.loadObject(ofClass: UIImage.self) { object, _ in
+                            continuation.resume(returning: object as? UIImage)
+                        }
+                    }
+                    guard pendingBankPick == id, trustedBankPage() != nil else { break }
+                    guard let image, let jpeg = bankJPEG(image) else { failed += 1; continue }
+                    // Tokens identify only selected Photos assets and are never exported to storage.
+                    let token = UUID().uuidString
+                    if let asset = result.assetIdentifier { bankAssetTokens[token] = asset }
+                    sendBank(["id": id, "base64": jpeg.base64EncodedString(),
+                              "token": bankAssetTokens[token] == nil ? "" : token])
+                }
+                if pendingBankPick == id {
+                    pendingBankPick = nil
+                    sendBank(["id": id, "done": true, "failed": failed,
+                              "error": results.isEmpty ? "cancelled" : ""])
+                }
+            }
+        }
+        private func bankDeleteResult(_ ok: Bool, count: Int = 0) {
+            bankDeleting = false
+            sendBank(["ok": ok, "count": count], callback: "shunBankDeletionResult")
+        }
+        private func confirmBankPhotoDeletion(_ tokens: [String]) {
+            guard !bankDeleting, !tokens.isEmpty, tokens.count <= 20,
+                  tokens.allSatisfy({ bankAssetTokens[$0] != nil }),
+                  let web = trustedBankPage(), let host = presenter(web) else { return }
+            let identifiers = Array(Set(tokens.compactMap { bankAssetTokens[$0] }))
+            bankDeleting = true
+            let alert = UIAlertController(title: "Xóa ảnh đã ghi nhận?",
+                                          message: "Chỉ xóa tối đa \(identifiers.count) ảnh ngân hàng bạn vừa chọn khỏi Album. Giao dịch đã lưu vẫn được giữ.",
+                                          preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Giữ ảnh", style: .cancel) { [weak self] _ in self?.bankDeleteResult(false) })
+            alert.addAction(UIAlertAction(title: "Xóa ảnh", style: .destructive) { [weak self] _ in
+                guard let self else { return }
+                Task { @MainActor in
+                    let authorization = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+                    guard authorization == .authorized || authorization == .limited else {
+                        self.bankDeleteResult(false); return
+                    }
+                    let assets = PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil)
+                    guard assets.count > 0 else { self.bankDeleteResult(false); return }
+                    let count = assets.count
+                    PHPhotoLibrary.shared().performChanges({
+                        PHAssetChangeRequest.deleteAssets(assets)
+                    }, completionHandler: { success, _ in
+                        Task { @MainActor in
+                            if success { tokens.forEach { self.bankAssetTokens.removeValue(forKey: $0) } }
+                            self.bankDeleteResult(success, count: success ? count : 0)
+                        }
+                    })
+                }
+            })
+            host.present(alert, animated: true)
+        }
+        private func beginBankPhotoPick(_ message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame,
+                  message.frameInfo.securityOrigin.host == HomeSession.home.host,
+                  message.frameInfo.securityOrigin.protocol == "https",
+                  let body = message.body as? [String: Any],
+                  let action = body["action"] as? String,
+                  let web = trustedBankPage() else { return }
+            if action == "delete" {
+                if let tokens = body["tokens"] as? [String] { confirmBankPhotoDeletion(tokens) }
+                return
+            }
+            guard action == "pick", let id = body["id"] as? String, !id.isEmpty, id.count <= 100,
+                  pendingBankPick == nil, pendingReceiptPick == nil, !bankDeleting,
+                  let host = presenter(web) else { return }
+            bankAssetTokens.removeAll()
+            pendingBankPick = id
+            var config = PHPickerConfiguration(photoLibrary: .shared())
+            config.filter = .images; config.selectionLimit = 20
+            config.preferredAssetRepresentationMode = .compatible
+            let picker = PHPickerViewController(configuration: config)
+            picker.delegate = self
+            host.present(picker, animated: true)
+        }
+
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "shunBankPhotos" { beginBankPhotoPick(message); return }
             if message.name == "shunReceiptPhoto" { beginReceiptPick(message); return }
             guard message.name == "shunExport", message.frameInfo.isMainFrame,
                   message.frameInfo.securityOrigin.host == HomeSession.home.host,
