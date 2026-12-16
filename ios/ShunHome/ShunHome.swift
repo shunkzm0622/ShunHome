@@ -2,6 +2,9 @@ import SwiftUI
 import WebKit
 import LocalAuthentication
 import UIKit
+import PhotosUI
+import Photos
+import AVFoundation
 
 @main
 struct ShunHomeApp: App {
@@ -154,13 +157,14 @@ struct HomeBrowser: UIViewRepresentable {
         if build > 0, let host = HomeSession.home.host {
             let source = """
             if (location.origin === "https://\(host)") {
-                Object.defineProperty(window, "ShunHomeNative", { value: Object.freeze({ build: \(build) }) });
+                Object.defineProperty(window, "ShunHomeNative", { value: Object.freeze({ build: \(build), receiptPicker: true }) });
             }
             """
             config.userContentController.addUserScript(WKUserScript(
                 source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         config.userContentController.add(context.coordinator, name: "shunExport")
+        config.userContentController.add(context.coordinator, name: "shunReceiptPhoto")
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
         web.uiDelegate = context.coordinator
@@ -172,11 +176,13 @@ struct HomeBrowser: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {}
     static func dismantleUIView(_ web: WKWebView, coordinator: Delegate) {
         web.configuration.userContentController.removeScriptMessageHandler(forName: "shunExport")
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "shunReceiptPhoto")
         web.stopLoading()
     }
 
-    @MainActor final class Delegate: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    @MainActor final class Delegate: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, PHPickerViewControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
         let session: HomeSession
+        private var pendingReceiptPick: (id: String, mode: String)?
         init(_ session: HomeSession) { self.session = session }
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
             session.loading = true
@@ -227,7 +233,122 @@ struct HomeBrowser: UIViewRepresentable {
             alert.addAction(UIAlertAction(title: "Lưu", style: .default) { [weak alert] _ in completionHandler(alert?.textFields?.first?.text) })
             host.present(alert, animated: true)
         }
+        private func sendReceiptPhoto(id: String, mode: String, image: UIImage? = nil, error: String? = nil) {
+            guard pendingReceiptPick?.id == id else { return }
+            pendingReceiptPick = nil
+            guard let web = session.browser, web.url?.scheme == "https",
+                  web.url?.host == HomeSession.home.host else { return }
+            var payload: [String: String] = ["id": id, "mode": mode]
+            if let error {
+                payload["error"] = error
+            } else if let image, image.size.width > 0, image.size.height > 0 {
+                let pixelWidth = image.size.width * image.scale
+                let pixelHeight = image.size.height * image.scale
+                let scale = min(1, 3000 / max(pixelWidth, pixelHeight))
+                let size = CGSize(width: max(1, pixelWidth * scale), height: max(1, pixelHeight * scale))
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 1
+                format.opaque = true
+                let normalized = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                    context.cgContext.setFillColor(UIColor.white.cgColor)
+                    context.cgContext.fill(CGRect(origin: .zero, size: size))
+                    image.draw(in: CGRect(origin: .zero, size: size))
+                }
+                var encoded: Data?
+                for quality in [CGFloat(0.94), 0.85, 0.7, 0.5] {
+                    if let data = normalized.jpegData(compressionQuality: quality), data.count <= 4_400_000 {
+                        encoded = data
+                        break
+                    }
+                }
+                if let encoded { payload["base64"] = encoded.base64EncodedString() }
+                else { payload["error"] = "image" }
+            } else {
+                payload["error"] = "image"
+            }
+            // The trusted page receives only the image explicitly chosen by the user.
+            guard let data = try? JSONSerialization.data(withJSONObject: payload),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            web.evaluateJavaScript("window.shunReceiveReceiptPhoto?.(" + json + ")")
+        }
+
+        private func beginReceiptPick(_ message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame,
+                  message.frameInfo.securityOrigin.host == HomeSession.home.host,
+                  message.frameInfo.securityOrigin.protocol == "https",
+                  let body = message.body as? [String: String],
+                  let id = body["id"], !id.isEmpty, id.count <= 80,
+                  let mode = body["mode"], ["camera", "photo"].contains(mode),
+                  pendingReceiptPick == nil,
+                  let web = session.browser, web.url?.host == HomeSession.home.host,
+                  web.url?.scheme == "https" else { return }
+            pendingReceiptPick = (id, mode)
+            guard let host = presenter(web) else {
+                sendReceiptPhoto(id: id, mode: mode, error: "unavailable")
+                return
+            }
+            if mode == "photo" {
+                var config = PHPickerConfiguration(photoLibrary: .shared())
+                config.filter = .images
+                config.selectionLimit = 1
+                config.preferredAssetRepresentationMode = .compatible
+                let picker = PHPickerViewController(configuration: config)
+                picker.delegate = self
+                host.present(picker, animated: true)
+                return
+            }
+            let authorization = AVCaptureDevice.authorizationStatus(for: .video)
+            guard UIImagePickerController.isSourceTypeAvailable(.camera),
+                  authorization != .denied, authorization != .restricted else {
+                sendReceiptPhoto(id: id, mode: mode, error: "camera")
+                return
+            }
+            let picker = UIImagePickerController()
+            picker.sourceType = .camera
+            if UIImagePickerController.isCameraDeviceAvailable(.rear) { picker.cameraDevice = .rear }
+            picker.cameraCaptureMode = .photo
+            picker.allowsEditing = false
+            picker.delegate = self
+            picker.modalPresentationStyle = .fullScreen
+            host.present(picker, animated: true)
+        }
+
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            picker.dismiss(animated: true)
+            guard let request = pendingReceiptPick, request.mode == "photo" else { return }
+            guard let provider = results.first?.itemProvider else {
+                sendReceiptPhoto(id: request.id, mode: request.mode, error: "cancelled")
+                return
+            }
+            guard provider.canLoadObject(ofClass: UIImage.self) else {
+                sendReceiptPhoto(id: request.id, mode: request.mode, error: "image")
+                return
+            }
+            provider.loadObject(ofClass: UIImage.self) { [weak self] object, error in
+                Task { @MainActor in
+                    self?.sendReceiptPhoto(id: request.id, mode: request.mode,
+                                           image: object as? UIImage, error: error == nil ? nil : "image")
+                }
+            }
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            picker.dismiss(animated: true)
+            if let request = pendingReceiptPick {
+                sendReceiptPhoto(id: request.id, mode: request.mode, error: "cancelled")
+            }
+        }
+
+        func imagePickerController(_ picker: UIImagePickerController,
+                                   didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            picker.dismiss(animated: true)
+            if let request = pendingReceiptPick {
+                sendReceiptPhoto(id: request.id, mode: request.mode, image: info[.originalImage] as? UIImage)
+            }
+        }
+
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "shunReceiptPhoto" { beginReceiptPick(message); return }
             guard message.name == "shunExport", message.frameInfo.isMainFrame,
                   message.frameInfo.securityOrigin.host == HomeSession.home.host,
                   message.frameInfo.securityOrigin.protocol == "https",
