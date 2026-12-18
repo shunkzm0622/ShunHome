@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+node tests/wallet-peek-bridge.cjs
+motion_test="$(mktemp -d)"
+trap 'rm -rf "$motion_test"' EXIT
+swiftc ShunHome/WalletStackMotion.swift tests/WalletStackMotionTests.swift -o "$motion_test/WalletStackMotionTests"
+"$motion_test/WalletStackMotionTests"
 xcodegen generate
 out="$PWD/output"
 mkdir -p "$out/Payload"

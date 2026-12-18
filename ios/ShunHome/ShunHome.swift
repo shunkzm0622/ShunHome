@@ -21,10 +21,15 @@ final class HomeSession: ObservableObject {
     @Published var unlocked = false
     @Published var lockMessage = ""
     @Published var canGoBack = false
+    @Published var walletPeek: WalletPeekSnapshot?
+    @Published var walletPeekError = false
+    var walletPresentationAllowed = false
+    private var walletPeekRequest: UUID?
     weak var browser: WKWebView?
     private var pending: LAContext?
 
     func open() {
+        closeWalletPeek()
         failed = false
         loading = true
         browser?.load(URLRequest(url: Self.home))
@@ -38,7 +43,40 @@ final class HomeSession: ObservableObject {
         }
     }
 
+    func closeWalletPeek() {
+        walletPeekRequest = nil
+        walletPeek = nil
+        walletPeekError = false
+    }
+
+    func showWalletPeek() {
+        guard walletPresentationAllowed, walletPeek == nil, walletPeekRequest == nil else { return }
+        guard let web = browser, web.url?.scheme == "https",
+              web.url?.host == Self.home.host, web.url?.path == Self.home.path else {
+            walletPeekError = true
+            return
+        }
+        let request = UUID()
+        walletPeekRequest = request
+        web.evaluateJavaScript(WalletPeekBridge.snapshotScript) { [weak self, weak web] value, error in
+            guard let self, self.walletPeekRequest == request else { return }
+            self.walletPeekRequest = nil
+            guard self.walletPresentationAllowed,
+                  web?.url?.scheme == "https", web?.url?.host == Self.home.host,
+                  web?.url?.path == Self.home.path else { return }
+            guard error == nil, let json = value as? String,
+                  let data = json.data(using: .utf8),
+                  let snapshot = try? JSONDecoder().decode(WalletPeekSnapshot.self, from: data) else {
+                self.walletPeekError = true
+                return
+            }
+            self.walletPeek = snapshot
+        }
+    }
+
     func lock() {
+        closeWalletPeek()
+        walletPresentationAllowed = false
         pending?.invalidate()
         pending = nil
         unlocked = false
@@ -107,6 +145,7 @@ struct HomeScreen: View {
                             Button("Quay lại") { session.browser?.goBack() }
                                 .disabled(!session.canGoBack)
                             Button("Trang chính") { session.open() }
+                            Button("Xem ví dạng thẻ") { session.showWalletPeek() }
                             Button("Cập nhật ứng dụng") { session.showUpdates() }
                             Button("Tải lại") { session.browser?.reloadFromOrigin() }
                             Button("Mở trong Safari") { openURL(HomeSession.home) }
@@ -140,9 +179,26 @@ struct HomeScreen: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground)).ignoresSafeArea()
             }
         }.preferredColorScheme(.light)
+        .sheet(item: $session.walletPeek) { snapshot in
+            WalletStackCardPeek(snapshot: snapshot)
+        }
+        .alert("Chưa đọc được ví", isPresented: $session.walletPeekError) {
+            Button("Đóng", role: .cancel) {}
+        } message: {
+            Text("Hãy mở kho Shun Home đã đăng nhập, rồi thử lại trong mục Tài chính.")
+        }
+        .onAppear { updateWalletPermission() }
         .onChange(of: phase) { state in
+            updateWalletPermission()
             if state == .background && useLock { session.lock() }
         }
+        .onChange(of: session.unlocked) { _ in updateWalletPermission() }
+        .onChange(of: useLock) { _ in updateWalletPermission() }
+    }
+
+    private func updateWalletPermission() {
+        session.walletPresentationAllowed = phase == .active && (!useLock || session.unlocked)
+        if !session.walletPresentationAllowed { session.closeWalletPeek() }
     }
 }
 
@@ -157,12 +213,15 @@ struct HomeBrowser: UIViewRepresentable {
         if build > 0, let host = HomeSession.home.host {
             let source = """
             if (location.origin === "https://\(host)") {
-                Object.defineProperty(window, "ShunHomeNative", { value: Object.freeze({ build: \(build), receiptPicker: true, bankPicker: true }) });
+                Object.defineProperty(window, "ShunHomeNative", { value: Object.freeze({ build: \(build), receiptPicker: true, bankPicker: true, walletPeek: true }) });
             }
             """
             config.userContentController.addUserScript(WKUserScript(
                 source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
+        config.userContentController.addUserScript(WKUserScript(source: WalletPeekBridge.launcherScript,
+            injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        config.userContentController.add(context.coordinator, name: "shunWalletPeek")
         config.userContentController.add(context.coordinator, name: "shunExport")
         config.userContentController.add(context.coordinator, name: "shunReceiptPhoto")
         config.userContentController.add(context.coordinator, name: "shunBankPhotos")
@@ -176,6 +235,7 @@ struct HomeBrowser: UIViewRepresentable {
     }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
     static func dismantleUIView(_ web: WKWebView, coordinator: Delegate) {
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "shunWalletPeek")
         web.configuration.userContentController.removeScriptMessageHandler(forName: "shunExport")
         web.configuration.userContentController.removeScriptMessageHandler(forName: "shunReceiptPhoto")
         web.configuration.userContentController.removeScriptMessageHandler(forName: "shunBankPhotos")
@@ -190,6 +250,7 @@ struct HomeBrowser: UIViewRepresentable {
         private var bankDeleting = false
         init(_ session: HomeSession) { self.session = session }
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            session.closeWalletPeek()
             session.loading = true
         }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -469,6 +530,14 @@ struct HomeBrowser: UIViewRepresentable {
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "shunWalletPeek" {
+                guard message.frameInfo.isMainFrame,
+                      message.frameInfo.securityOrigin.protocol == "https",
+                      message.frameInfo.securityOrigin.host == HomeSession.home.host,
+                      (message.body as? String) == "open" else { return }
+                session.showWalletPeek()
+                return
+            }
             if message.name == "shunBankPhotos" { beginBankPhotoPick(message); return }
             if message.name == "shunReceiptPhoto" { beginReceiptPick(message); return }
             guard message.name == "shunExport", message.frameInfo.isMainFrame,
