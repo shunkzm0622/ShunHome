@@ -92,7 +92,7 @@ const button=(cls,text,fn)=>{const b=el('button',cls,text);b.type='button';b.add
 const style=`
 :host{display:block;color:#14294a;font-family:inherit;contain:layout;min-width:0}
 *{box-sizing:border-box}
-.wallet-shell{display:grid;gap:10px}
+.wallet-shell{display:grid;gap:8px;width:100%;max-width:440px;margin-inline:auto;min-width:0}
 .wallet-stage{position:relative;width:100%;max-width:440px;margin:0 auto;aspect-ratio:360/354;overflow:hidden;border-radius:28px;background:linear-gradient(145deg,#f4f8ff,#e8effb);border:1px solid #fff;box-shadow:inset 0 1px 1px #fff,0 8px 22px #25448512}
 .wallet-plane{position:absolute;left:50%;top:50%;width:360px;height:354px;transform-origin:50% 50%}
 .peek-heading{position:absolute;top:17px;left:21px;right:21px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13.3px;font-weight:650;color:#344e72}
@@ -104,7 +104,8 @@ const style=`
 .peek-card{position:absolute;left:50%;top:0;width:328px;height:128px;display:block;overflow:hidden;border:1px solid #ffffff64;border-radius:20px;background:linear-gradient(119deg,var(--tint),var(--tint2));color:#fff;transform-origin:50% 0;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;will-change:transform;box-shadow:0 3px 12px #132c5935, inset 0 1px 1px #ffffff40}
 .peek-card:active{cursor:grabbing}
 .card-name{position:absolute;top:17px;left:16px;right:16px;display:flex;align-items:center;gap:10px;font-size:17px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.card-symbol{font-size:18px;line-height:1}
+.card-name>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.card-symbol{font-size:18px;line-height:1;flex:none}
 .card-amount{position:absolute;left:16px;right:16px;bottom:17px;font-size:24px;font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card-shine,.card-dim{position:absolute;inset:0;pointer-events:none}
 .card-shine{background:linear-gradient(115deg,transparent calc(var(--glint)*100% - 33%),#fff5 calc(var(--glint)*100%),transparent calc(var(--glint)*100% + 33%))}
@@ -115,16 +116,17 @@ const style=`
 .entry-description b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:650}
 .entry-description small{color:#4c6585;font-size:11px;white-space:nowrap}
 .entry-money{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:13px}
-.peek-controls{display:grid;grid-template-columns:repeat(var(--count),minmax(0,1fr));gap:6px}
-.peek-controls button,.peek-actions button,.peek-pager button{min-height:44px;border-radius:13px;border:1px solid #d7e1f0;background:#fff9;color:#173052;font:inherit;font-size:14px;font-weight:650;padding:8px;cursor:pointer;overflow-wrap:anywhere}
+.peek-controls{display:grid;grid-template-columns:repeat(var(--count),minmax(0,1fr));gap:8px;align-items:stretch}
+.peek-controls button,.peek-actions button,.peek-pager button{display:grid;place-items:center;min-width:0;min-height:48px;line-height:1.25;text-align:center;border-radius:13px;border:1px solid #d7e1f0;background:#fff9;color:#173052;font:inherit;font-size:14px;font-weight:650;padding:8px;cursor:pointer;overflow-wrap:anywhere}
 .peek-controls button[aria-pressed=true]{background:#dceaff;border-color:#7ba7ed;color:#1749a5}
 .peek-controls button:focus-visible,.peek-actions button:focus-visible,.peek-pager button:focus-visible{outline:3px solid #2065d6;outline-offset:2px}
 .peek-controls button:disabled,.peek-actions button:disabled,.peek-pager button:disabled{opacity:.55;cursor:default}
-.peek-actions,.peek-pager{display:flex;align-items:center;gap:8px;justify-content:space-between}
-.peek-actions button{flex:1}
+.peek-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:stretch}
+.peek-pager{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:center;text-align:center}
 .peek-instruction,.peek-pager span,.peek-empty{font-size:13px;color:#49617d;line-height:1.4}
 .peek-instruction{text-align:center}
 .sr-only{position:absolute!important;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(max-width:850px){.wallet-stage{max-height:40dvh}}
 @media(prefers-reduced-motion:reduce){.peek-card{will-change:auto}}
 `
 class ShunWalletStack extends HTMLElement{
@@ -158,7 +160,7 @@ class ShunWalletStack extends HTMLElement{
   })
   const tabs=el('div','peek-controls');tabs.style.setProperty('--count',this.accounts.length)
   this.accounts.forEach((a,i)=>{const b=button('',a.name,()=>this.select(this.selected===i?null:i));b.setAttribute('aria-label',a.name+', '+a.amount);b.setAttribute('aria-pressed','false');tabs.append(b);this.tabs.push(b)})
-  this.shell.append(tabs)
+  this.shell.append(el('div','peek-instruction','Chạm hoặc kéo thẻ lên để xem ví · Kéo xuống để thu gọn'),tabs)
   this.announce=el('div','sr-only');this.announce.setAttribute('role','status');this.announce.setAttribute('aria-live','polite');this.shell.append(this.announce);this.accessibleEntries=el('div','sr-only');this.accessibleEntries.setAttribute('aria-label','Giao dịch gần đây của ví');this.shell.append(this.accessibleEntries)
   const actions=el('div','peek-actions')
   this.edit=button('','Chỉnh sửa ví',()=>{if(this.selected!=null&&typeof window.editWallet==='function')window.editWallet(this.accounts[this.selected].id)})
@@ -169,17 +171,26 @@ class ShunWalletStack extends HTMLElement{
    const back=button('','Trước',()=>{if(this.page>0){this.page--;this.setup()}}),next=button('','Tiếp',()=>{if(this.page+1<pages){this.page++;this.setup()}})
    back.disabled=this.page===0;next.disabled=this.page+1>=pages;pager.append(back,el('span','',`Nhóm ${this.page+1}/${pages}`),next);this.shell.append(pager)
   }
-  this.shell.append(el('div','peek-instruction','Chạm hoặc kéo thẻ lên để xem ví · Kéo xuống để thu gọn'))
   this.stage.addEventListener('pointerdown',e=>this.begin(e));this.stage.addEventListener('pointermove',e=>this.drag(e));this.stage.addEventListener('pointerup',e=>this.end(e));this.stage.addEventListener('pointercancel',e=>this.end(e,true));this.stage.addEventListener('lostpointercapture',e=>this.end(e,true))
   const resize=()=>{const scale=Math.min(this.stage.clientWidth/W,this.stage.clientHeight/H);this.plane.style.transform=`translate(-50%,-50%) scale(${scale||1})`}
   this.resize=new ResizeObserver(resize);this.resize.observe(this.stage);resize()
   this.apply(settled(this.accounts.length,null,this.now()),this.now());this.updateSelection()
+ }
+ viewState(){return {page:this.page,id:this.accounts?.[this.selected]?.id}}
+ restoreViewState(state){
+  if(!state)return
+  const page=Math.max(0,Math.min(Math.ceil(this.data.accounts.length/3)-1,state.page||0))
+  if(this.page!==page){this.page=page;this.setup()}
+  const i=this.accounts.findIndex(a=>a.id===state.id)
+  if(i>=0){this.selected=i;const t=this.now();this.apply(settled(this.accounts.length,i,t),t);this.updateSelection()}
+  this.mask?.focus({preventScroll:true})
  }
  now(){return performance.now()/1000}
  frame(t){return this.touch&&!this.reduce?touchFrame(this.touch,this.accounts.length,t):this.motion?moveFrame(this.motion,this.accounts.length,t):settled(this.accounts.length,this.selected,t)}
  updateSelection(){
   this.tabs.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===this.selected)))
   this.edit.disabled=this.selected==null
+  this.edit.textContent=this.selected==null?'Chọn ví để sửa':'Chỉnh sửa ví'
   const a=this.accounts[this.selected];this.announce.textContent=a?a.name+', '+a.amount:'Tổng số dư các ví, '+this.data.total
   this.accessibleEntries.replaceChildren();if(a){const list=el('ul');for(const entry of a.entries)list.append(el('li','',entry.title+' · '+entry.detail+' · '+entry.amount));this.accessibleEntries.append(list)}
  }
