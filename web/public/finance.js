@@ -120,11 +120,25 @@ function reportPanel(){
  <small>Chỉ tính phần bạn chịu sau khi chia bill. Chuyển ví và tiền hoàn trả không tính vào thu chi.</small></section>`
 }
 function pickMonth(m){financeMonth=m;render()}
+function toggleWalletPeekMask(){masked=!masked;render()}
+function walletPeekPayload(){
+ const list=wallets(),b=balances(),hide=masked===true
+ const logs=db.logs.map((l,id)=>({l,id})).sort((a,b)=>String(b.l.date||'').localeCompare(String(a.l.date||''))||b.id-a.id)
+ const fmt=n=>hide?'••••••':Number.isSafeInteger(n)?money(n):'—'
+ return {total:fmt(sum(b)),masked:hide,accounts:list.map((w,i)=>({
+  id:i,name:String(w.name||'Ví'),amount:fmt(b[i]),color:Number.isSafeInteger(w.color)?w.color:0,
+  entries:logs.filter(({l})=>(l.wallet??0)===i||(l.kind==='Chuyển'&&l.to===i)).slice(0,2).map(({l,id})=>{
+   const incoming=l.kind==='Thu'||(l.kind==='Chuyển'&&l.to===i),transfer=l.kind==='Chuyển'
+   const date=String(l.date||''),dateLabel=/^\d{4}-\d{2}-\d{2}$/.test(date)?shortDate(date):date
+   return {id,title:String(l.name||(transfer?'Chuyển ví':l.kind)||'Giao dịch'),detail:(transfer?'Chuyển ví':incoming?'Thu':'Chi')+(dateLabel?' · '+dateLabel:''),symbol:transfer?'↔':incoming?'+':'−',amount:hide?'••••••':Number.isSafeInteger(l.value)?(incoming?'+':'−')+fmt(Math.abs(l.value)):'—'}
+  })
+ }))}
+}
 function walletPanel(){
  const b=balances()
  return `<section><div class=row><h2>Ví của tôi</h2>${btn('Thêm ví','editWallet()','plus','link')}</div>
- <div class=deck>${wallets().map((w,i)=>`<button onclick="editWallet(${i})" style="--tint:${walletColors[w.color]}">${icon('wallet')}<span class=grow>${esc(w.name)}</span>${displayCash(b[i])} ${icon('pencil')}</button>`).join('')}
- <div class=totalCard><div class=row>Tổng số dư ${btn(masked?'Hiện':'Ẩn','masked=!masked;render()',masked?'eye-off':'eye','link')}</div><strong>${displayCash(sum(b))}</strong></div></div>
+ <div class="deck walletStackDeck" style="padding:0"><shun-wallet-stack data-snapshot="${esc(JSON.stringify(walletPeekPayload()))}"><div class=deck>${wallets().map((w,i)=>`<button onclick="editWallet(${i})" style="--tint:${walletColors[w.color]}">${icon('wallet')}<span class=grow>${esc(w.name)}</span>${displayCash(b[i])} ${icon('pencil')}</button>`).join('')}
+ <div class=totalCard><div class=row>Tổng số dư ${btn(masked?'Hiện':'Ẩn','masked=!masked;render()',masked?'eye-off':'eye','link')}</div><strong>${displayCash(sum(b))}</strong></div></div></shun-wallet-stack></div>
  <div class=pair>${btn('Thêm thu chi','transaction()','plus','primary')}${btn('Chuyển ví','transfer()','arrow-right-left')}</div></section>`
 }
 function walletNote(l){return esc(walletName(l.wallet))+(l.kind==='Chuyển'?' → '+esc(walletName(l.to)):'')}

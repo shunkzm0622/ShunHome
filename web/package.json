@@ -4,7 +4,7 @@
  "version":"0.6.0",
  "scripts":{
    "assets":"node assets.cjs",
-   "test":"node assets.cjs && node test.cjs && node test-bill.cjs && node test-finance.cjs && node test-sync.cjs && node test-products.cjs && node test-ios.cjs"
+   "test":"node assets.cjs && node test.cjs && node test-bill.cjs && node test-finance.cjs && node test-sync.cjs && node test-products.cjs && node test-ios.cjs && node test-wallet-stack.cjs"
  },
  "dependencies":{"@tesseract.js-data/vie":"1.0.0","@zxing/library":"0.21.3","lucide":"0.468.0","tesseract.js":"6.0.1","tesseract.js-core":"6.1.2","sharp":"0.34.5"}
 }
