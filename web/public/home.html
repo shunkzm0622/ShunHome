@@ -65,6 +65,11 @@ button{min-height:44px}
  main{min-width:0}
  .row.top>div{min-width:0}
 }
+/* Matching inner and outer navigation curves with uniform inset. */
+nav{--nav-inner-radius:20px;--nav-inset:6px;padding:calc(var(--nav-inset) - 1px);border-radius:calc(var(--nav-inner-radius) + var(--nav-inset))}
+nav>button{border-radius:var(--nav-inner-radius)}
+nav>button.active{box-shadow:inset 0 1px 2px #ffffff99}
+nav>button.primary{box-shadow:inset 0 1px 2px #ffffff99,0 2px 4px #1259ff24}
 </style>
 <header></header><main></main><dialog></dialog><div id=notice role=status></div>
 <script src="icons.js"></script><script src="tesseract.min.js"></script><script src="sync.js"></script><script src="receipt.js"></script><dialog id=reader></dialog><script src="zxing.js"></script><script src="products.js"></script><script src="wallet-stack.js?v=0.6.41"></script><script src="finance.js?v=0.6.41"></script><script src="app.js"></script></html>
